@@ -1,0 +1,10 @@
+{
+  "name": "aiphoto-admin-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tiny read/adjust bridge between the Global Admin panel and the backend MongoDB. Run it on the same server as the MongoDB.",
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "mongodb": "^7.10.0" }
+}
