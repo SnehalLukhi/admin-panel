@@ -16,6 +16,9 @@ function hms(seconds: number | null) {
   return `${p(Math.floor(t / 3600))}:${p(Math.floor((t % 3600) / 60))}:${p(t % 60)}`;
 }
 
+// Module whose templates are options of another module (hair colours of hairstyles), not listed content.
+const OPTION_MODULE = "hair_colors";
+
 async function loadTree(platform?: Platform) {
   const db = adminClient();
   const [mods, cats, tpls] = await Promise.all([
@@ -30,7 +33,9 @@ async function loadTree(platform?: Platform) {
   const counts = new Map<string, number>();
   for (const t of tpls) counts.set(t.category_id, (counts.get(t.category_id) ?? 0) + 1);
   const rows = ((cats.data ?? []) as CategoryRow[])
-    .filter((c) => modOrder.has(c.module_key))
+    // Hair colours are options of the hairstyle categories (returned as `colors` there), not content of their own:
+    // the existing backend never lists them as a category or as images, so neither does this API.
+    .filter((c) => modOrder.has(c.module_key) && c.module_key !== OPTION_MODULE)
     .sort((a, b) => (modOrder.get(a.module_key)! - modOrder.get(b.module_key)!) || a.sort_order - b.sort_order);
   return { rows, counts };
 }
@@ -75,7 +80,7 @@ export async function categoryPayload(slug: string, platform?: Platform) {
     // hairstyle categories expose the colour options (templates of the hair_colors module)
     const { data: colors } = await adminClient()
       .from("templates").select("slug,name,prompt,sort_order, categories!inner(module_key,is_active,is_published)")
-      .eq("categories.module_key", "hair_colors").eq("is_active", true).eq("is_published", true).order("sort_order");
+      .eq("categories.module_key", OPTION_MODULE).eq("is_active", true).eq("is_published", true).order("sort_order");
     if (c.module_key === "hairstyle") dto.colors = (colors ?? []).map((t) => ({ id: t.slug, name: t.name, prompt: t.prompt ?? "" }));
   }
   return { data: dto };
