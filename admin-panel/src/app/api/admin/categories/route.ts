@@ -1,5 +1,6 @@
 import { requirePermission } from "@/lib/auth";
 import { adminClient } from "@/lib/supabase/admin";
+import { selectAll } from "@/lib/db-utils";
 import { saveCategory } from "@/actions/categories";
 import { apiError, apiOk, fromResult, handle, readJson } from "@/lib/admin-api";
 
@@ -8,9 +9,12 @@ import { apiError, apiOk, fromResult, handle, readJson } from "@/lib/admin-api";
 export async function GET() {
   return handle(async () => {
     await requirePermission("content:write");
-    const { data, error } = await adminClient().from("categories").select("*").order("module_key").order("sort_order");
-    if (error) return apiError(500, "INTERNAL_ERROR", error.message);
-    return apiOk(data);
+    try {
+      // Paged: Supabase returns at most 1000 rows per request.
+      return apiOk(await selectAll((a, b) => adminClient().from("categories").select("*").order("module_key").order("sort_order").order("id").range(a, b)));
+    } catch (e) {
+      return apiError(500, "INTERNAL_ERROR", (e as Error).message);
+    }
   });
 }
 

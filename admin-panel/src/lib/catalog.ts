@@ -23,22 +23,25 @@ async function loadTree(platform?: Platform) {
   const db = adminClient();
   const [mods, cats, tpls] = await Promise.all([
     db.from("modules").select("key,sort_order").eq("is_active", true),
-    (() => {
+    // Paged, so more than 1000 categories are all read (Supabase returns at most 1000 rows per request).
+    selectAll<CategoryRow>((a, b) => {
       const q = db.from("categories").select("*").eq("is_active", true).eq("is_published", true);
-      return platform ? q.contains("platforms", [platform]) : q;
-    })(),
-    selectAll<{ category_id: string }>((a, b) => db.from("templates").select("category_id").eq("is_active", true).eq("is_published", true).range(a, b)),
+      return (platform ? q.contains("platforms", [platform]) : q).order("id").range(a, b);
+    }),
+    selectAll<TemplateKey>((a, b) => db.from("templates").select("id,category_id,sort_order").eq("is_active", true).eq("is_published", true).order("id").range(a, b)),
   ]);
   const modOrder = new Map((mods.data ?? []).map((m) => [m.key as string, m.sort_order as number]));
   const counts = new Map<string, number>();
   for (const t of tpls) counts.set(t.category_id, (counts.get(t.category_id) ?? 0) + 1);
-  const rows = ((cats.data ?? []) as CategoryRow[])
+  const rows = cats
     // Hair colours are options of the hairstyle categories (returned as `colors` there), not content of their own:
     // the existing backend never lists them as a category or as images, so neither does this API.
     .filter((c) => modOrder.has(c.module_key) && c.module_key !== OPTION_MODULE)
     .sort((a, b) => (modOrder.get(a.module_key)! - modOrder.get(b.module_key)!) || a.sort_order - b.sort_order);
-  return { rows, counts };
+  return { rows, counts, tpls };
 }
+
+type TemplateKey = { id: string; category_id: string; sort_order: number };
 
 type CatDto = Record<string, unknown>;
 
@@ -111,7 +114,7 @@ function imageDto(t: TemplateRow, categorySlug: string) {
 }
 
 export async function imagesPayload({ category, page, limit, platform }: { category?: string; page: number; limit: number; platform?: Platform }) {
-  const { rows } = await loadTree(platform);
+  const { rows, tpls } = await loadTree(platform);
   const visible = new Map(rows.map((c) => [c.id, c]));
   let ids: string[];
   if (category) {
@@ -124,9 +127,9 @@ export async function imagesPayload({ category, page, limit, platform }: { categ
   const db = adminClient();
   // Order = category order (as the admin arranged it), then template order. Done in memory so paging stays stable.
   const rank = new Map(ids.map((id, i) => [id, i]));
-  const keys = await selectAll<{ id: string; category_id: string; sort_order: number }>((a, b) =>
-    db.from("templates").select("id,category_id,sort_order").in("category_id", ids).eq("is_active", true).eq("is_published", true).range(a, b),
-  );
+  // Filtered in memory (loadTree already read every published template), so the request URL never
+  // carries a list of category ids: that list breaks the request at a few hundred categories.
+  const keys = tpls.filter((t) => rank.has(t.category_id));
   keys.sort((x, y) => (rank.get(x.category_id)! - rank.get(y.category_id)!) || x.sort_order - y.sort_order);
   const count = keys.length;
   const pageIds = keys.slice((page - 1) * limit, page * limit).map((k) => k.id);
@@ -148,8 +151,34 @@ export async function imagesPayload({ category, page, limit, platform }: { categ
 export async function imagePayload(slug: string, platform?: Platform) {
   const { rows } = await loadTree(platform);
   const visible = new Map(rows.map((c) => [c.id, c]));
+  // Same slug can exist in several categories: take the first one in a visible category (in memory, see imagesPayload).
   const { data } = await adminClient()
-    .from("templates").select("*").eq("slug", slug).eq("is_active", true).eq("is_published", true).in("category_id", [...visible.keys()]).limit(1);
-  const t = (data?.[0] as TemplateRow | undefined) ?? null;
+    .from("templates").select("*").eq("slug", slug).eq("is_active", true).eq("is_published", true).order("created_at");
+  const t = ((data ?? []) as TemplateRow[]).find((r) => visible.has(r.category_id)) ?? null;
   return t ? { data: imageDto(t, visible.get(t.category_id)!.slug) } : null;
+}
+
+/** Active home-screen slots grouped by group_key, each group in admin order. Inactive slots are left out. */
+export async function homePayload(group?: string) {
+  const db = adminClient();
+  const rows = await selectAll<{ group_key: string; slot_key: string; title: string | null; description: string | null; media_path: string | null; media_type: string; sort_order: number; updated_at: string }>((a, b) => {
+    let q = db.from("home_slots").select("group_key,slot_key,title,description,media_path,media_type,sort_order,updated_at").eq("is_active", true);
+    if (group) q = q.eq("group_key", group);
+    return q.order("group_key").order("sort_order").order("slot_key").range(a, b);
+  });
+  const data: Record<string, Record<string, unknown>[]> = {};
+  for (const r of rows) {
+    if (!r.media_path) continue; // nothing the app could show
+    (data[r.group_key] ??= []).push({
+      slot_key: r.slot_key,
+      title: r.title ?? undefined,
+      description: r.description ?? undefined,
+      media_path: r.media_path,
+      media_url: url(r.media_path),
+      media_type: r.media_type,
+      sort_order: r.sort_order,
+      updated_at: r.updated_at,
+    });
+  }
+  return { data };
 }

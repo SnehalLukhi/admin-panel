@@ -18,11 +18,12 @@ export async function getModule(key: string) {
 }
 
 export async function getCategories(opts: { module?: string } = {}): Promise<CategoryRow[]> {
-  let q = db().from("categories").select("*").order("module_key").order("sort_order");
-  if (opts.module) q = q.eq("module_key", opts.module);
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  return data as CategoryRow[];
+  // Paged: Supabase returns at most 1000 rows per request.
+  return selectAll<CategoryRow>((a, b) => {
+    let q = db().from("categories").select("*");
+    if (opts.module) q = q.eq("module_key", opts.module);
+    return q.order("module_key").order("sort_order").order("id").range(a, b);
+  });
 }
 
 export async function getCategory(id: string) {
