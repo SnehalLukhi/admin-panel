@@ -6,7 +6,7 @@ import { requirePermission } from "@/lib/auth";
 import { adminClient } from "@/lib/supabase/admin";
 import { audit } from "@/lib/audit";
 import { dbError, emptyToNull, fail, guard, ok, slugRe, slugify, zodFail, type ActionResult } from "@/lib/action";
-import type { CategoryRow } from "@/lib/types";
+import type { CategoryRow, Platform, TemplateRow } from "@/lib/types";
 
 const text = (max: number) => z.preprocess(emptyToNull, z.string().trim().max(max).nullable().optional());
 
@@ -157,5 +157,61 @@ export async function deleteCategory(id: string, opts: { deleteTemplates?: boole
     await audit(session, { action: "delete", entity: "category", entityId: id, summary: `Deleted category "${cat.name}" (${deps.templates} templates)`, details: cat });
     revalidatePath("/", "layout");
     return ok();
+  });
+}
+
+/**
+ * Separate copy of a category (with its own templates) for one app, so the two apps can differ.
+ * The copy is shown only in `target`; the original stops showing there. The original's id never changes;
+ * the copy's id is given by the admin (iOS id policy is not decided yet). Groups with sub-categories are not copied.
+ */
+export async function copyCategoryForPlatform(id: string, target: Platform, newSlug: string): Promise<ActionResult<{ id: string }>> {
+  return guard(async () => {
+    const session = await requirePermission("content:write");
+    if (!z.enum(["android", "ios"]).safeParse(target).success) return fail("Pick Android or iOS.");
+    const slug = newSlug.trim();
+    if (!slugRe.test(slug)) return fail("Use letters, numbers, _ and - (max 64).", { slug: "Invalid id" });
+    const db = adminClient();
+    const { data: c } = await db.from("categories").select("*").eq("id", id).maybeSingle<CategoryRow>();
+    if (!c) return fail("Category not found.");
+    const own = (c.platforms?.length ? c.platforms : ["android", "ios"]) as Platform[];
+    const keep = own.filter((p) => p !== target);
+    if (!keep.length) return fail(`This category is already only for ${target === "ios" ? "iOS" : "Android"}.`);
+    const deps = await getCategoryDependencies(id);
+    if (deps.childCategories > 0) return fail("This category has sub-categories. Make separate copies of the sub-categories instead.");
+    if ((await db.from("categories").select("id").eq("slug", slug).maybeSingle()).data) return fail("That id is already used by another category.", { slug: "Already used" });
+
+    const { id: _id, created_at: _c, updated_at: _u, slug: _s, ...rest } = c;
+    void _id; void _c; void _u; void _s;
+    const { data: copy, error } = await db.from("categories").insert({ ...rest, slug, platforms: [target] }).select("id").single();
+    if (error) return dbError(error);
+    const undo = async () => {
+      await db.from("templates").delete().eq("category_id", copy.id);
+      await db.from("categories").delete().eq("id", copy.id);
+    };
+    const { data: tpls, error: tErr } = await db.from("templates").select("*").eq("category_id", id);
+    if (tErr) {
+      await undo();
+      return dbError(tErr);
+    }
+    if (tpls?.length) {
+      const rows = (tpls as TemplateRow[]).map(({ id: _t, created_at: _tc, updated_at: _tu, ...t }) => {
+        void _t; void _tc; void _tu;
+        return { ...t, category_id: copy.id, platforms: [target] };
+      });
+      const { error: e2 } = await db.from("templates").insert(rows);
+      if (e2) {
+        await undo();
+        return dbError(e2);
+      }
+    }
+    const { error: e3 } = await db.from("categories").update({ platforms: keep }).eq("id", id);
+    if (e3) {
+      await undo();
+      return dbError(e3);
+    }
+    await audit(session, { action: "create", entity: "category", entityId: copy.id, summary: `Separate ${target} copy of category "${c.name}" (${c.slug} -> ${slug}, ${tpls?.length ?? 0} templates)` });
+    revalidatePath("/", "layout");
+    return ok({ id: copy.id as string });
   });
 }

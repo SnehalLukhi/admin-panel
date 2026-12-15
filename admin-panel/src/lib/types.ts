@@ -63,6 +63,8 @@ export interface TemplateRow {
   sort_order: number;
   is_active: boolean;
   is_published: boolean;
+  /** Apps the template is shown in (also limited by its category). Missing before migration 0005 = both. */
+  platforms?: Platform[];
   created_at: string;
   updated_at: string;
 }
@@ -89,6 +91,8 @@ export interface HomeSlot {
   media_type: "image" | "video";
   sort_order: number;
   is_active: boolean;
+  /** Apps the item is shown in. Missing before migration 0005 = both. */
+  platforms?: Platform[];
 }
 
 export interface AiFeature {

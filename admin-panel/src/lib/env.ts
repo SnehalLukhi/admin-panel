@@ -10,8 +10,13 @@ export const serverEnv = {
   get serviceRoleKey() {
     return process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
   },
+  /** Key of the existing Android app backend. Requests made with it get Android content unless they name a platform. */
   get catalogApiKey() {
     return process.env.CATALOG_API_KEY ?? "";
+  },
+  /** Optional key for an iOS app backend (not connected yet). Requests made with it get iOS content. */
+  get catalogApiKeyIos() {
+    return process.env.CATALOG_API_KEY_IOS ?? "";
   },
   get mongoUri() {
     return process.env.MONGODB_URI ?? "";

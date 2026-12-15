@@ -14,8 +14,10 @@ import { MoreOptions } from "@/components/admin/more-options";
 import { ImageUploader } from "@/components/admin/image-uploader";
 import { SimpleSelect } from "@/components/admin/simple-select";
 import { saveTemplate } from "@/actions/templates";
+import { PlatformSelect } from "@/components/admin/platform-select";
 import { ASPECT_RATIOS, GENDERS } from "@/lib/fields";
-import type { CategoryRow, ModuleRow, TemplateRow } from "@/lib/types";
+import { BOTH, PLATFORM_LABEL, allowedChoices, choiceOf, platformsOf } from "@/lib/platforms";
+import type { CategoryRow, ModuleRow, Platform, TemplateRow } from "@/lib/types";
 
 interface FormState {
   category_id: string;
@@ -39,11 +41,12 @@ interface FormState {
   params: string;
   is_active: boolean;
   is_published: boolean;
+  platforms: Platform[];
 }
 
-const blank = (category_id: string, cost: number): FormState => ({
+const blank = (category_id: string, cost: number, platforms: Platform[]): FormState => ({
   category_id, slug: "", name: "", description: "", preview_path: null, before_path: null, gender: "", aspect_ratio: "9:16", cost_coins: String(cost), num_inputs: "1", min_people: "1",
-  prompt: "", negative_prompt: "", style_title_prompt: "", style_desc_prompt: "", value: "", color: "", sub_title: "", params: "{}", is_active: true, is_published: false,
+  prompt: "", negative_prompt: "", style_title_prompt: "", style_desc_prompt: "", value: "", color: "", sub_title: "", params: "{}", is_active: true, is_published: false, platforms,
 });
 
 const fromRow = (t: TemplateRow): FormState => ({
@@ -51,6 +54,7 @@ const fromRow = (t: TemplateRow): FormState => ({
   aspect_ratio: t.aspect_ratio, cost_coins: String(t.cost_coins), num_inputs: String(t.num_inputs), min_people: String(t.min_people), prompt: t.prompt ?? "",
   negative_prompt: t.negative_prompt ?? "", style_title_prompt: t.style_title_prompt ?? "", style_desc_prompt: t.style_desc_prompt ?? "", value: t.value ?? "", color: t.color ?? "",
   sub_title: t.sub_title ?? "", params: JSON.stringify(t.params ?? {}, null, 2), is_active: t.is_active, is_published: t.is_published,
+  platforms: t.platforms?.length ? t.platforms : [...BOTH],
 });
 
 function TemplateFormInner({
@@ -75,11 +79,14 @@ function TemplateFormInner({
   const [form, setForm] = useState<FormState>(() => {
     if (template) return fromRow(template);
     const id = defaultCategoryId ?? categories[0]?.id ?? "";
-    return blank(id, modOf(id)?.default_cost ?? 10);
+    return blank(id, modOf(id)?.default_cost ?? 10, platformsOf(choiceOf(categories.find((c) => c.id === id)?.platforms)));
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const mod = modOf(form.category_id);
+  const catPlatforms = categories.find((c) => c.id === form.category_id)?.platforms;
+  const allowed = allowedChoices(catPlatforms);
+  const narrowed = !allowed.includes(choiceOf(form.platforms));
   const has = (f: string) => mod?.template_fields.includes(f) ?? false;
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }));
   const categoryOptions = useMemo(
@@ -121,6 +128,8 @@ function TemplateFormInner({
         params,
         is_active: form.is_active,
         is_published: form.is_published,
+        // A template inside a one-app category keeps its saved choice (shown there only, because of the category).
+        platforms: form.platforms,
       });
       if (!res.ok) {
         setErrors(res.fieldErrors ?? {});
@@ -143,7 +152,15 @@ function TemplateFormInner({
 
         <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-4">
           <Field label="Category" required error={errors.category_id} help="The template appears inside this category in the app.">
-            <SimpleSelect value={form.category_id} onChange={(v) => setForm((f) => ({ ...f, category_id: v, cost_coins: template ? f.cost_coins : String(modOf(v)?.default_cost ?? f.cost_coins) }))} options={categoryOptions} placeholder="Select a category" />
+            <SimpleSelect
+              value={form.category_id}
+              onChange={(v) => setForm((f) => {
+                const ok = allowedChoices(categories.find((c) => c.id === v)?.platforms);
+                return { ...f, category_id: v, cost_coins: template ? f.cost_coins : String(modOf(v)?.default_cost ?? f.cost_coins), platforms: ok.includes(choiceOf(f.platforms)) ? f.platforms : platformsOf(ok[0]) };
+              })}
+              options={categoryOptions}
+              placeholder="Select a category"
+            />
           </Field>
 
           <Field label="Preview image" help="Shown on the template card in the app. Best size: 9:16 portrait.">
@@ -187,6 +204,17 @@ function TemplateFormInner({
             </Field>
           )}
 
+
+          <Field
+            label="Show in apps"
+            required
+            error={errors.platforms}
+            help={allowed.length === 1
+              ? `This category is shown only in the ${PLATFORM_LABEL[allowed[0]]} app, so its templates are too.`
+              : "Android, iOS or Both. Choose one app to give that app its own template."}
+          >
+            <PlatformSelect value={narrowed ? platformsOf(allowed[0]) : form.platforms} onChange={(p) => set("platforms", p)} allowed={allowed} />
+          </Field>
 
           <label className="flex items-center justify-between gap-3 rounded-lg border bg-card/40 p-3 text-sm">
             <span>

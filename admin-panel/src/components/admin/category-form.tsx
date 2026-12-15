@@ -14,6 +14,7 @@ import { MoreOptions } from "@/components/admin/more-options";
 import { ImageUploader } from "@/components/admin/image-uploader";
 import { SimpleSelect } from "@/components/admin/simple-select";
 import { saveCategory } from "@/actions/categories";
+import { PlatformSelect } from "@/components/admin/platform-select";
 import { GENDERS, PLATFORMS } from "@/lib/fields";
 import type { CategoryRow, ModuleRow, Platform } from "@/lib/types";
 
@@ -127,18 +128,8 @@ function CategoryFormInner({
             </Field>
           )}
 
-          <Field label="Show in apps" required error={errors.platforms} help="The category appears only in the selected apps.">
-            <div className="flex gap-2">
-              {PLATFORMS.map((p) => {
-                const on = form.platforms.includes(p);
-                return (
-                  <Button key={p} type="button" size="sm" variant={on ? "default" : "outline"} aria-pressed={on}
-                    onClick={() => set("platforms", on ? form.platforms.filter((x) => x !== p) : [...form.platforms, p])}>
-                    {p === "android" ? "Android" : "iOS"}
-                  </Button>
-                );
-              })}
-            </div>
+          <Field label="Show in apps" required error={errors.platforms} help="Android, iOS or Both. The category and its templates appear only in the selected apps.">
+            <PlatformSelect value={form.platforms} onChange={(p) => set("platforms", p)} />
           </Field>
 
           <label className="flex items-center justify-between gap-3 rounded-lg border bg-card/40 p-3 text-sm">

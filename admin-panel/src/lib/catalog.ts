@@ -2,6 +2,7 @@ import "server-only";
 import { adminClient } from "@/lib/supabase/admin";
 import { selectAll } from "@/lib/db-utils";
 import { mediaUrl } from "@/lib/media";
+import { showsIn } from "@/lib/platforms";
 import type { CategoryRow, Platform, TemplateRow } from "@/lib/types";
 
 // Builds the same JSON the existing backend serves at GET /api/categories and /api/images,
@@ -19,18 +20,36 @@ function hms(seconds: number | null) {
 // Module whose templates are options of another module (hair colours of hairstyles), not listed content.
 const OPTION_MODULE = "hair_colors";
 
+// templates.platforms / home_slots.platforms come with migration 0005. Until it is applied the column does not
+// exist: the query is repeated without it and everything counts as shown in both apps (what the app gets today).
+const MISSING_COLUMN = "42703";
+async function withPlatforms<T>(run: (cols: string) => PromiseLike<T>, cols: string): Promise<T> {
+  try {
+    return await run(`${cols},platforms`);
+  } catch (e) {
+    if ((e as { code?: string }).code !== MISSING_COLUMN && !String((e as Error).message).includes("platforms")) throw e;
+    return run(cols);
+  }
+}
+const rowsOrThrow = <R,>(res: { data: R[] | null; error: { message: string; code?: string } | null }): R[] => {
+  if (res.error) throw Object.assign(new Error(res.error.message), { code: res.error.code });
+  return res.data ?? [];
+};
+
 async function loadTree(platform?: Platform) {
   const db = adminClient();
-  const [mods, cats, tpls] = await Promise.all([
+  const [mods, cats, allTpls] = await Promise.all([
     db.from("modules").select("key,sort_order").eq("is_active", true),
     // Paged, so more than 1000 categories are all read (Supabase returns at most 1000 rows per request).
     selectAll<CategoryRow>((a, b) => {
       const q = db.from("categories").select("*").eq("is_active", true).eq("is_published", true);
       return (platform ? q.contains("platforms", [platform]) : q).order("id").range(a, b);
     }),
-    selectAll<TemplateKey>((a, b) => db.from("templates").select("id,category_id,sort_order").eq("is_active", true).eq("is_published", true).order("id").range(a, b)),
+    withPlatforms((cols) => selectAll<TemplateKey>((a, b) => db.from("templates").select(cols).eq("is_active", true).eq("is_published", true).order("id").range(a, b) as never), "id,category_id,sort_order"),
   ]);
   const modOrder = new Map((mods.data ?? []).map((m) => [m.key as string, m.sort_order as number]));
+  // A template is shown in an app when both it and its category are.
+  const tpls = platform ? allTpls.filter((t) => showsIn(t.platforms, platform)) : allTpls;
   const counts = new Map<string, number>();
   for (const t of tpls) counts.set(t.category_id, (counts.get(t.category_id) ?? 0) + 1);
   const rows = cats
@@ -41,7 +60,7 @@ async function loadTree(platform?: Platform) {
   return { rows, counts, tpls };
 }
 
-type TemplateKey = { id: string; category_id: string; sort_order: number };
+type TemplateKey = { id: string; category_id: string; sort_order: number; platforms?: Platform[] };
 
 type CatDto = Record<string, unknown>;
 
@@ -81,10 +100,13 @@ export async function categoryPayload(slug: string, platform?: Platform) {
   const dto = categoryDto(c, counts, c.is_group || kids.length ? kids.map((k) => categoryDto(k, counts)) : undefined);
   if (!kids.length) {
     // hairstyle categories expose the colour options (templates of the hair_colors module)
-    const { data: colors } = await adminClient()
-      .from("templates").select("slug,name,prompt,sort_order, categories!inner(module_key,is_active,is_published)")
-      .eq("categories.module_key", OPTION_MODULE).eq("is_active", true).eq("is_published", true).order("sort_order");
-    if (c.module_key === "hairstyle") dto.colors = (colors ?? []).map((t) => ({ id: t.slug, name: t.name, prompt: t.prompt ?? "" }));
+    const colors = await withPlatforms(
+      async (cols) => rowsOrThrow<{ slug: string; name: string; prompt: string | null; platforms?: Platform[] }>(await adminClient()
+        .from("templates").select(`${cols}, categories!inner(module_key,is_active,is_published)`)
+        .eq("categories.module_key", OPTION_MODULE).eq("is_active", true).eq("is_published", true).order("sort_order") as never),
+      "slug,name,prompt,sort_order",
+    );
+    if (c.module_key === "hairstyle") dto.colors = colors.filter((t) => !platform || showsIn(t.platforms, platform)).map((t) => ({ id: t.slug, name: t.name, prompt: t.prompt ?? "" }));
   }
   return { data: dto };
 }
@@ -154,21 +176,24 @@ export async function imagePayload(slug: string, platform?: Platform) {
   // Same slug can exist in several categories: take the first one in a visible category (in memory, see imagesPayload).
   const { data } = await adminClient()
     .from("templates").select("*").eq("slug", slug).eq("is_active", true).eq("is_published", true).order("created_at");
-  const t = ((data ?? []) as TemplateRow[]).find((r) => visible.has(r.category_id)) ?? null;
+  const t = ((data ?? []) as TemplateRow[]).find((r) => visible.has(r.category_id) && (!platform || showsIn(r.platforms, platform))) ?? null;
   return t ? { data: imageDto(t, visible.get(t.category_id)!.slug) } : null;
 }
 
-/** Active home-screen slots grouped by group_key, each group in admin order. Inactive slots are left out. */
-export async function homePayload(group?: string) {
+type SlotRow = { group_key: string; slot_key: string; title: string | null; description: string | null; media_path: string | null; media_type: string; sort_order: number; updated_at: string; platforms?: Platform[] };
+
+/** Active home-screen slots for the asking app, grouped by group_key, each group in admin order. Inactive slots are left out. */
+export async function homePayload(group?: string, platform?: Platform) {
   const db = adminClient();
-  const rows = await selectAll<{ group_key: string; slot_key: string; title: string | null; description: string | null; media_path: string | null; media_type: string; sort_order: number; updated_at: string }>((a, b) => {
-    let q = db.from("home_slots").select("group_key,slot_key,title,description,media_path,media_type,sort_order,updated_at").eq("is_active", true);
+  const rows = await withPlatforms((cols) => selectAll<SlotRow>((a, b) => {
+    let q = db.from("home_slots").select(cols).eq("is_active", true);
     if (group) q = q.eq("group_key", group);
-    return q.order("group_key").order("sort_order").order("slot_key").range(a, b);
-  });
+    return q.order("group_key").order("sort_order").order("slot_key").range(a, b) as never;
+  }), "group_key,slot_key,title,description,media_path,media_type,sort_order,updated_at");
   const data: Record<string, Record<string, unknown>[]> = {};
   for (const r of rows) {
     if (!r.media_path) continue; // nothing the app could show
+    if (platform && !showsIn(r.platforms, platform)) continue;
     (data[r.group_key] ??= []).push({
       slot_key: r.slot_key,
       title: r.title ?? undefined,
