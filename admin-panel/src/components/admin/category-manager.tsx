@@ -216,16 +216,37 @@ export function CategoryManager({
             const kids = inModule.filter((k) => k.parent_id === r.id);
             return r.is_group ? [...(counts[r.id]?.total || kids.length === 0 ? [r] : []), ...kids] : [r];
           });
-          const hasGroups = roots.some((r) => r.is_group);
+          // Split into runs that share a parent (a group's sub-categories, or top-level ones). Dragging works
+          // inside a run, so the order saved matches what the app receives.
+          const parentKey = (c: CategoryRow) => (c.parent_id && inModule.some((p) => p.id === c.parent_id) ? c.parent_id : "root");
+          const runs: { key: string; items: CategoryRow[] }[] = [];
+          for (const c of list) {
+            const key = parentKey(c);
+            const last = runs[runs.length - 1];
+            if (last && last.key === key) last.items.push(c);
+            else runs.push({ key, items: [c] });
+          }
+          // Top-level runs are split by groups, so save the whole top-level order with this run's new order slotted in.
+          const reorderRun = (run: { key: string; items: CategoryRow[] }) => (ids: string[]) => {
+            if (run.key !== "root") return reorder(ids);
+            const inRun = new Set(run.items.map((i) => i.id));
+            const queue = [...ids];
+            return reorder(roots.map((r) => (inRun.has(r.id) ? queue.shift()! : r.id)));
+          };
           return (
             <section key={m.key}>
               {sections.length > 1 && <h2 className="mb-2 text-sm font-medium text-muted-foreground">{moduleName(m.key)}</h2>}
-              <SortableList
-                items={list}
-                disabled={!canWrite || hasGroups || reorderOff}
-                onReorder={reorder}
-                renderItem={(c) => <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">{renderRow(c)}</div>}
-              />
+              <div className="space-y-3">
+                {runs.map((run, i) => (
+                  <SortableList
+                    key={`${run.key}-${i}`}
+                    items={run.items}
+                    disabled={!canWrite || reorderOff}
+                    onReorder={reorderRun(run)}
+                    renderItem={(c) => <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">{renderRow(c)}</div>}
+                  />
+                ))}
+              </div>
             </section>
           );
         }
