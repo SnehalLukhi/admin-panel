@@ -214,6 +214,8 @@ export function CategoryManager({
           // Only categories that hold templates: children first, a group itself only if it has templates of its own.
           const list = roots.flatMap((r) => {
             const kids = inModule.filter((k) => k.parent_id === r.id);
+            // A group with sub-categories (with or without templates of its own) keeps its sub-categories inside the same card (rendered nested below).
+            if (r.is_group && kids.length > 0) return [r];
             return r.is_group ? [...(counts[r.id]?.total || kids.length === 0 ? [r] : []), ...kids] : [r];
           });
           // Split into runs that share a parent (a group's sub-categories, or top-level ones). Dragging works
@@ -243,7 +245,19 @@ export function CategoryManager({
                     items={run.items}
                     disabled={!canWrite || reorderOff}
                     onReorder={reorderRun(run)}
-                    renderItem={(c) => <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">{renderRow(c)}</div>}
+                    renderItem={(c) => {
+                      const nested = c.is_group ? inModule.filter((k) => k.parent_id === c.id) : [];
+                      return (
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 sm:gap-3">{renderRow(c)}</div>
+                          {nested.length > 0 && (
+                            <div className="mt-2 ml-2 border-l pl-3 sm:ml-6">
+                              <SortableList items={nested} disabled={!canWrite || reorderOff} onReorder={reorder} renderItem={(k) => <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">{renderRow(k)}</div>} />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }}
                   />
                 ))}
               </div>
