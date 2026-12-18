@@ -42,7 +42,7 @@ export default async function UsersPage(props: PageProps<"/users">) {
 
   return (
     <>
-      <PageHeader title="Users & devices" description="Every device that registered with the backend, its token balance and last activity." />
+      <PageHeader title="Users & devices" description="Every device that registered with the backend, its token balance and last activity." actions={canAdjust ? <AdjustTokens /> : undefined} />
       {error ? (
         <NotConfigured title="Could not read devices"><p>{error}</p></NotConfigured>
       ) : (

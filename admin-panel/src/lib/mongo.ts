@@ -82,6 +82,25 @@ export async function listDevices({ q, page, limit }: { q?: string; page: number
   return { items, total };
 }
 
+/** One device by its exact id (null when the app has never registered it). */
+export async function getDevice(deviceId: string): Promise<DeviceRow | null> {
+  if (viaBridge()) {
+    const { items } = await listDevices({ q: deviceId, page: 1, limit: 50 });
+    return items.find((d) => d.device_id === deviceId) ?? null;
+  }
+  const r = await (await db()).collection("usages").findOne({ device_id: deviceId });
+  if (!r) return null;
+  return {
+    device_id: String(r.device_id),
+    tokens: r.tokens ?? null,
+    welcome_tokens_granted: r.welcome_tokens_granted ?? null,
+    platform: r.platform ?? null,
+    app_version: r.app_version ?? null,
+    last_used_at: iso(r.last_used_at),
+    created_at: iso(r.createdAt),
+  };
+}
+
 export async function deviceTotals(): Promise<{ devices: number; tokens: number }> {
   if (viaBridge()) return bridge("/devices/totals");
   const col = (await db()).collection("usages");

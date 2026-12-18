@@ -1,9 +1,6 @@
 const usageService = require("../services/hairstyle-api/usage.service");
 
-const costOf = (envName) => {
-    const n = parseInt(process.env[envName], 10);
-    return Number.isInteger(n) && n >= 0 ? n : 1;
-};
+const { costOf } = require("../services/hairstyle-api/coinCost.service");
 
 /**
  * Charges tokens for one generation, keyed by body.device_id (put it AFTER the multer upload
@@ -13,7 +10,7 @@ const costOf = (envName) => {
  */
 module.exports = (costEnvName) => async (req, res, next) => {
     try {
-        const cost = costOf(costEnvName);
+        const cost = await costOf(costEnvName);
         if (cost === 0) return next();
 
         const raw = req.body?.device_id;

@@ -42,6 +42,23 @@ Roles: `editor`+ may create/update, `admin`+ may delete, `viewer` read only. Eve
 | POST | `/api/admin/categories/:id/items` | Create item. Body: `name`*, `slug`, `description`, `preview_path`, `before_path`, `prompt`, `cost_coins`, `aspect_ratio`, `gender`, `is_active`, `is_published`, … |
 | GET / PATCH / PUT / DELETE | `/api/admin/items/:id` | Item details / partial update (send `category_id` to move) / delete |
 
+### Coins (admin)
+
+Same auth as above. Balances live in the backend DB (`usages`), so the panel must have it connected (`BRIDGE_URL`/`MONGODB_URI`); otherwise `503 BACKEND_NOT_CONNECTED`.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/admin/devices?q=&page=&limit=` | Devices that have used the app, with `tokens` (coins). `q` = part of a device id |
+| GET | `/api/admin/devices/:deviceId` | Is this device known? `{ exists, coins, last_used_at, platform, generations_total, recent_generations }` (`exists:false` if never seen) |
+| POST | `/api/admin/devices/:deviceId/coins` | Body `{ "delta": 50, "reason": "Support gift" }`. `delta` > 0 gives coins, < 0 takes them (never below 0). Returns `{ balance }`. 404 if the device does not exist yet |
+| GET | `/api/admin/coin-costs` | Coins charged per image for each AI feature (`token_cost`) |
+| PATCH | `/api/admin/coin-costs/:key` | Body `{ "token_cost": 5 }`. A single template can have its own price: `PATCH /api/admin/items/:id { "cost_coins": 15 }` |
+
+```
+curl -X POST $BASE/api/admin/devices/DEVICE123/coins -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"delta":50,"reason":"Gift"}'
+```
+
 Display order: drag-and-drop in the panel (new rows are appended at the end).
 Images: upload with `POST /api/media/upload` (multipart `file`, admin session) and use the returned path in `image_path` / `preview_path`.
 
