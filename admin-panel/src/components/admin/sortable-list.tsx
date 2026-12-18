@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -53,6 +53,7 @@ export function SortableList<T extends { id: string }>({
   const [override, setOverride] = useState<{ signature: string; ids: string[] } | null>(null);
   const byId = new Map(items.map((i) => [i.id, i]));
   const local = override && override.signature === signature ? override.ids.map((id) => byId.get(id)).filter((i): i is T => !!i) : items;
+  const dndId = useId();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   async function onDragEnd(e: DragEndEvent) {
@@ -67,7 +68,7 @@ export function SortableList<T extends { id: string }>({
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    <DndContext id={dndId} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={local.map((i) => i.id)} strategy={verticalListSortingStrategy} disabled={disabled}>
         <div className={cn("divide-y overflow-hidden", !flush && "glass rounded-lg border")}>
           {local.map((item) => (
@@ -123,6 +124,7 @@ export function SortableGrid<T extends { id: string }>({
   const [override, setOverride] = useState<{ signature: string; ids: string[] } | null>(null);
   const byId = new Map(items.map((i) => [i.id, i]));
   const local = override && override.signature === signature ? override.ids.map((id) => byId.get(id)).filter((i): i is T => !!i) : items;
+  const dndId = useId();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   async function onDragEnd(e: DragEndEvent) {
@@ -137,7 +139,7 @@ export function SortableGrid<T extends { id: string }>({
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    <DndContext id={dndId} sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={local.map((i) => i.id)} strategy={rectSortingStrategy} disabled={disabled}>
         <div className={cn("grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6", className)}>
           {local.map((item) => (

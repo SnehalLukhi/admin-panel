@@ -183,7 +183,7 @@ export async function imagePayload(slug: string, platform?: Platform) {
 type SlotRow = { group_key: string; slot_key: string; title: string | null; description: string | null; media_path: string | null; media_type: string; sort_order: number; updated_at: string; platforms?: Platform[] };
 
 /** Active home-screen slots for the asking app, grouped by group_key, each group in admin order. Inactive slots are left out. */
-export async function homePayload(group?: string, platform?: Platform) {
+export async function homePayload(group?: string, platform?: Platform, mediaType?: "image" | "video") {
   const db = adminClient();
   const rows = await withPlatforms((cols) => selectAll<SlotRow>((a, b) => {
     let q = db.from("home_slots").select(cols).eq("is_active", true);
@@ -193,6 +193,7 @@ export async function homePayload(group?: string, platform?: Platform) {
   const data: Record<string, Record<string, unknown>[]> = {};
   for (const r of rows) {
     if (!r.media_path) continue; // nothing the app could show
+    if (mediaType && r.media_type !== mediaType) continue;
     if (platform && !showsIn(r.platforms, platform)) continue;
     (data[r.group_key] ??= []).push({
       slot_key: r.slot_key,
